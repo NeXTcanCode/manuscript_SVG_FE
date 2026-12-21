@@ -1,0 +1,435 @@
+import React, { useState } from "react";
+import { createRoot } from "react-dom/client";
+import "bootstrap/dist/css/bootstrap.min.css";
+import "./styles.css";
+import "./features.css";
+import "./editor.css";
+import "./compare.css";
+
+const API = import.meta.env.VITE_API_URL || "http://localhost:5002";
+
+function VectorEditor({ svg, onChange }) {
+  const [zoom, setZoom] = useState(1);
+  const [drawing, setDrawing] = useState(false);
+  const [strokes, setStrokes] = useState([]);
+  const [current, setCurrent] = useState([]);
+  const [original] = useState(svg);
+
+  const getPoint = (event) => {
+    const svg = event.currentTarget;
+    const point = svg.createSVGPoint();
+    point.x = event.clientX;
+    point.y = event.clientY;
+    const local = point.matrixTransform(svg.getScreenCTM().inverse());
+    return `${Math.round(local.x)},${Math.round(local.y)}`;
+  };
+  const begin = (event) => {
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDrawing(true);
+    setCurrent([getPoint(event)]);
+  };
+  const move = (event) => {
+    if (!drawing) return;
+    const next = getPoint(event);
+    setCurrent((points) => [...points, next]);
+  };
+  const finish = () => {
+    if (!current.length) {
+      setDrawing(false);
+      return;
+    }
+    const next = [...strokes, current];
+    const added = next
+      .map(
+        (points) =>
+          '<path d="M ' +
+          points.join(" L ") +
+          '" fill="none" stroke="black" stroke-width="7" stroke-linecap="round"/>'
+      )
+      .join("");
+    setStrokes(next);
+    setCurrent([]);
+    setDrawing(false);
+    onChange(original.replace("</svg>", added + "</svg>"));
+  };
+  const reset = () => {
+    setStrokes([]);
+    setCurrent([]);
+    setDrawing(false);
+    setZoom(1);
+    onChange(original);
+  };
+
+  return (
+    <div className="vector-editor">
+      <div className="vector-toolbar">
+        <span>DRAW TO CORRECT</span>
+        <div className="editor-tools">
+          <button onClick={() => setZoom((z) => Math.max(0.5, z - 0.1))}>
+            −
+          </button>
+          <span>{Math.round(zoom * 100)}%</span>
+          <button onClick={() => setZoom((z) => Math.min(2, z + 0.1))}>
+            +
+          </button>
+          <button onClick={reset}>Reset</button>
+        </div>
+      </div>
+      <div className="draw-canvas" style={{ transform: `scale(${zoom})` }}>
+        <div
+          className="rendered-svg"
+          dangerouslySetInnerHTML={{ __html: svg }}
+        />
+        <svg
+          viewBox="0 0 900 900"
+          onPointerDown={begin}
+          onPointerMove={move}
+          onPointerUp={finish}
+          onPointerCancel={finish}
+        >
+          {strokes.map((points, i) => (
+            <path
+              key={i}
+              d={`M ${points.join(" L ")}`}
+              fill="none"
+              stroke="#c36a43"
+              strokeWidth="7"
+              strokeLinecap="round"
+            />
+          ))}
+          {current.length > 1 && (
+            <path
+              d={`M ${current.join(" L ")}`}
+              fill="none"
+              stroke="#c36a43"
+              strokeWidth="7"
+              strokeLinecap="round"
+            />
+          )}
+        </svg>
+      </div>
+      <p className="editor-hint">
+        Draw over the symbol to add or reinforce strokes. Reset removes your
+        corrections.
+      </p>
+      <details>
+        <summary>Advanced: edit SVG source</summary>
+        <textarea
+          className="svg-editor"
+          value={svg}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </details>
+    </div>
+  );
+}
+
+function App() {
+  const [file, setFile] = useState();
+  const [preview, setPreview] = useState("");
+  const [svg, setSvg] = useState("");
+  const [fingerprint, setFingerprint] = useState("");
+  const [saved, setSaved] = useState();
+  const [comment, setComment] = useState("");
+  const [status, setStatus] = useState("READY");
+  const [error, setError] = useState("");
+  const choose = (selected) => {
+    if (!selected?.type.startsWith("image/")) return;
+    setFile(selected);
+    setPreview(URL.createObjectURL(selected));
+    setSvg("");
+    setStatus("READY");
+  };
+  const trace = async () => {
+    setStatus("TRACING");
+    setError("");
+    try {
+      const checkBody = new FormData();
+      checkBody.append("image", file);
+      const check = await fetch(`${API}/api/symbols/check`, {
+        method: "POST",
+        body: checkBody,
+      }).then((r) => r.json());
+      if (check.matchFound) {
+        setSvg(check.symbol.svgPath);
+        setFingerprint(check.fingerprint);
+        setSaved(check.symbol);
+        setStatus(`MATCH ${check.matchPercentage}%`);
+        return;
+      }
+      const processBody = new FormData();
+      processBody.append("image", file);
+      const result = await fetch(`${API}/api/symbols/process`, {
+        method: "POST",
+        body: processBody,
+      }).then((r) => r.json());
+      if (!result.svgPath) throw new Error(result.message || "Tracing failed");
+      setSvg(result.svgPath);
+      setFingerprint(result.fingerprint);
+      setStatus("COMPLETE");
+    } catch (e) {
+      setError(e.message);
+      setStatus("ERROR");
+    }
+  };
+  const save = async () => {
+    const response = await fetch(`${API}/api/symbols`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        svgPath: svg,
+        fingerprint,
+        correctedByUser: true,
+      }),
+    });
+    setSaved(await response.json());
+    setStatus("SAVED");
+  };
+  const addComment = async () => {
+    if (!comment.trim() || !saved) return;
+    const response = await fetch(`${API}/api/symbols/${saved._id}/comments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: comment }),
+    });
+    setSaved({ ...saved, comments: await response.json() });
+    setComment("");
+  };
+  return (
+    <div className="app">
+      <header className="topbar">
+        <a className="brand" href="#">
+          अ akshara
+        </a>
+        <nav>
+          <a className="active" href="#digitize">
+            Digitize
+          </a>
+          <a href="#about">About</a>
+        </nav>
+      </header>
+      <main>
+        <section className="hero" id="digitize">
+          <div>
+            <p className="eyebrow">MANUSCRIPT SYMBOL DIGITIZER</p>
+            <h1>
+              Give lost symbols
+              <br />
+              <em>a digital life.</em>
+            </h1>
+            <p className="lede">
+              Turn a photograph of an unknown manuscript mark into a clean,
+              editable vector. No OCR. No substitutions.
+            </p>
+          </div>
+          <div className="orbit">
+            𑆃<small>SHAPE / MEMORY / MEANING</small>
+          </div>
+        </section>
+        <section className="workspace">
+          <div className="stepper">
+            <b>01 Capture</b>
+            <hr />
+            <b>02 Trace</b>
+            <hr />
+            <b>03 Export</b>
+          </div>
+          <div className="workspace-grid">
+            <section className="panel">
+              <div className="heading">
+                <div>
+                  <label>STEP 01 / INPUT</label>
+                  <h2>Bring in a symbol</h2>
+                </div>
+                <strong>{status}</strong>
+              </div>
+              <label
+                className="dropzone"
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  choose(event.dataTransfer.files[0]);
+                }}
+              >
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(event) => choose(event.target.files[0])}
+                />
+                <span className="upload-icon">↑</span>
+                <b>Drop a manuscript photo here</b>
+                <span>
+                  or <u>browse from your device</u>
+                </span>
+                <small>PNG, JPG, WEBP · up to 10 MB</small>
+              </label>
+              {error && <p className="error">{error}</p>}
+              <button
+                className="outline"
+                onClick={() => document.querySelector("input").click()}
+              >
+                ◎ Use camera
+              </button>
+            </section>
+            <section className="panel">
+              <div className="heading">
+                <div>
+                  <label>{svg ? "STEP 02 / EDIT" : "PREVIEW"}</label>
+                  <h2>{svg ? "Refine your vector" : "Source image"}</h2>
+                </div>
+              </div>
+              <div className={svg ? "comparison" : "preview"}>
+                {preview && (
+                  <div className="comparison-source">
+                    <label>ORIGINAL MANUSCRIPT</label>
+                    <img src={preview} alt="Original manuscript symbol" />
+                  </div>
+                )}
+                {svg ? (
+                  <div className="comparison-vector">
+                    <label>GENERATED / CORRECTED VECTOR</label>
+                    <VectorEditor svg={svg} onChange={setSvg} />
+                  </div>
+                ) : preview ? (
+                  <img src={preview} alt="Manuscript symbol" />
+                ) : (
+                  <div>
+                    <span>𑆃</span>
+                    <p>
+                      Your source image
+                      <br />
+                      will appear here
+                    </p>
+                  </div>
+                )}
+              </div>
+              <button
+                className="primary"
+                style={{ alignItems: "center" }}
+                disabled={!file || status === "TRACING"}
+                onClick={trace}
+              >
+                {status === "TRACING"
+                  ? "Tracing symbol…"
+                  : svg
+                  ? "Re-trace symbol"
+                  : "Trace this symbol"}
+                <span>→</span>
+              </button>
+              {svg && (
+                <div className="actions">
+                  <button onClick={save}>Save SVG</button>
+                  <button onClick={() => navigator.clipboard.writeText(svg)}>
+                    Copy SVG
+                  </button>
+                  <button
+                    onClick={() => {
+                      const blob = new Blob([svg], { type: "image/svg+xml" });
+                      const url = URL.createObjectURL(blob);
+                      const link = document.createElement("a");
+                      link.href = url;
+                      link.download = "akshara-symbol.svg";
+                      link.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                  >
+                    Download SVG
+                  </button>
+                  <button
+                    onClick={() => {
+                      const image = new Image();
+                      image.onload = () => {
+                        const canvas = document.createElement("canvas");
+                        canvas.width = 1200;
+                        canvas.height = 1200;
+                        const context = canvas.getContext("2d");
+                        context.fillStyle = "white";
+                        context.fillRect(0, 0, canvas.width, canvas.height);
+                        context.drawImage(image, 0, 0, 1200, 1200);
+                        const link = document.createElement("a");
+                        link.download = "akshara-symbol.png";
+                        link.href = canvas.toDataURL("image/png");
+                        link.click();
+                      };
+                      image.src =
+                        "data:image/svg+xml;charset=utf-8," +
+                        encodeURIComponent(svg);
+                    }}
+                  >
+                    Download PNG
+                  </button>
+                </div>
+              )}
+            </section>
+          </div>
+        </section>
+        {saved && (
+          <section className="comments">
+            <h2>Previous interpretations</h2>
+            {saved.comments?.length ? (
+              saved.comments.map((item, index) => (
+                <div className="comment" key={item._id || index}>
+                  <p>{item.text}</p>
+                  <small>
+                    {item.createdAt &&
+                      new Date(item.createdAt).toLocaleString()}
+                  </small>
+                </div>
+              ))
+            ) : (
+              <p>No interpretations yet.</p>
+            )}
+            <h3>Add your interpretation</h3>
+            <textarea
+              value={comment}
+              onChange={(event) => setComment(event.target.value)}
+              placeholder="Propose a meaning for this symbol…"
+            />
+            <button onClick={addComment}>Add comment</button>
+          </section>
+        )}
+        <section className="principles" id="about">
+          <label>WHAT THIS WEB APP DOES</label>
+          <div className="principle-grid">
+            <article>
+              <span>01</span>
+              <h3>Shape, not recognition</h3>
+              <p>
+                Turn manuscript symbols into digital shapes without forcing them
+                into an existing character.
+              </p>
+            </article>
+            <article>
+              <span>02</span>
+              <h3>Human in the loop</h3>
+              <p>
+                Review and correct the generated vector before saving or
+                downloading it.
+              </p>
+            </article>
+            <article>
+              <span>03</span>
+              <h3>Shared interpretation</h3>
+              <p>
+                Preserve anonymous comments so researchers can discuss possible
+                meanings.
+              </p>
+            </article>
+          </div>
+        </section>
+      </main>
+      <footer>
+        <span>AKSHARA / MANUSCRIPT SYMBOL DIGITIZER</span>
+        <a
+          href="https://github.com/NeXTcanCode"
+          target="_blank"
+          rel="noreferrer"
+        >
+          github.com/NeXTcanCode ↗
+        </a>
+      </footer>
+    </div>
+  );
+}
+
+createRoot(document.getElementById("root")).render(<App />);
