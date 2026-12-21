@@ -6,7 +6,9 @@ import "./features.css";
 import "./editor.css";
 import "./compare.css";
 
-const API = import.meta.env.VITE_API_URL || "http://localhost:5002";
+const API =
+  import.meta.env.VITE_API_URL ||
+  "https://manuscript-svg-be-node.onrender.com";
 
 function VectorEditor({ svg, onChange }) {
   const [zoom, setZoom] = useState(1);
