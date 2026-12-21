@@ -10,6 +10,48 @@ const API =
   import.meta.env.VITE_API_URL ||
   "https://manuscript-svg-be-node.onrender.com";
 
+async function croppedSymbolPng(svg) {
+  const root = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
+  if (root.localName !== "svg") throw new Error("The SVG source is invalid.");
+  const box = root.viewBox.baseVal;
+  const width = box.width || root.width.baseVal.value || 900;
+  const height = box.height || root.height.baseVal.value || 900;
+  const scale = 1600 / Math.max(width, height);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  root.setAttribute("width", canvas.width);
+  root.setAttribute("height", canvas.height);
+  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(root)], { type: "image/svg+xml" }));
+  const context = canvas.getContext("2d");
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    context.drawImage(image, 0, 0);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+  let left = canvas.width, right = -1, top = canvas.height, bottom = -1;
+  for (let y = 0; y < canvas.height; y++) {
+    for (let x = 0; x < canvas.width; x++) {
+      if (pixels[(y * canvas.width + x) * 4 + 3] === 0) continue;
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = y;
+    }
+  }
+  if (right < left) throw new Error("The symbol has no visible strokes.");
+  const cropped = document.createElement("canvas");
+  cropped.width = right - left + 1;
+  cropped.height = bottom - top + 1;
+  cropped.getContext("2d").drawImage(canvas, -left, -top);
+  return new Promise((resolve, reject) => cropped.toBlob(blob =>
+    blob ? resolve(blob) : reject(new Error("Could not create the symbol image.")), "image/png"));
+}
+
 function VectorEditor({ svg, onChange }) {
   const [zoom, setZoom] = useState(1);
   const [drawing, setDrawing] = useState(false);
@@ -135,6 +177,21 @@ function App() {
   const [comment, setComment] = useState("");
   const [status, setStatus] = useState("READY");
   const [error, setError] = useState("");
+  async function copySymbol(asImage) {
+    setError("");
+    try {
+      if (asImage) {
+        if (!navigator.clipboard?.write || !window.ClipboardItem)
+          throw new Error("This browser does not support copying images.");
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": croppedSymbolPng(svg) })]);
+      } else {
+        await navigator.clipboard.writeText(svg);
+      }
+      setStatus(asImage ? "IMAGE COPIED" : "SVG CODE COPIED");
+    } catch (error) {
+      setError("Copy failed. " + error.message);
+    }
+  }
   const choose = (selected) => {
     if (!selected?.type.startsWith("image/")) return;
     setFile(selected);
@@ -321,8 +378,11 @@ function App() {
               {svg && (
                 <div className="actions">
                   <button onClick={save}>Save SVG</button>
-                  <button onClick={() => navigator.clipboard.writeText(svg)}>
-                    Copy SVG
+                  <button onClick={() => copySymbol(true)}>
+                    Copy symbol image
+                  </button>
+                  <button onClick={() => copySymbol(false)}>
+                    Copy SVG code
                   </button>
                   <button
                     onClick={() => {
