@@ -52,6 +52,14 @@ async function croppedSymbolPng(svg) {
     blob ? resolve(blob) : reject(new Error("Could not create the symbol image.")), "image/png"));
 }
 
+function SharadaMark() {
+  return (
+    <svg width="1em" height="1em" viewBox="-2 -66 66 68" aria-hidden="true" focusable="false">
+      <path fill="currentColor" d="M48.1 0V-21.7L20.5-1.8 16.1-8.1 34.9-21.1Q34.2-21 33.4-21H31.8Q27.7-21 24.4-22.2 21-23.3 18.2-25.3L4.7-15.6 .3-21.9 13.4-31Q11.6-33.6 10.7-36.9 9.8-40.2 9.8-43.7 9.8-46.7 10.3-49.5 10.8-52.2 11.7-55H4.4V-62.5H61.8V-55H56.6V0ZM34.4-28.3Q38.5-28.3 41.7-29 44.9-29.7 48.1-30.7V-55H20.1Q19.3-52.4 18.8-49.7 18.3-46.9 18.3-44.2 18.3-37.9 20.6-34.5 22.9-31 26.6-29.7 30.3-28.3 34.4-28.3Z" />
+    </svg>
+  );
+}
+
 function VectorEditor({ svg, onChange }) {
   const [zoom, setZoom] = useState(1);
   const [tool, setTool] = useState("draw");
@@ -298,7 +306,7 @@ function App() {
             </p>
           </div>
           <div className="orbit">
-            𑆃<small>SHAPE / MEMORY / MEANING</small>
+            <SharadaMark /><small>SHAPE / MEMORY / MEANING</small>
           </div>
         </section>
         <section className="workspace">
@@ -369,7 +377,7 @@ function App() {
                   <img src={preview} alt="Manuscript symbol" />
                 ) : (
                   <div>
-                    <span>𑆃</span>
+                    <span><SharadaMark /></span>
                     <p>
                       Your source image
                       <br />
