@@ -347,9 +347,20 @@ function App() {
                 <small>PNG, JPG, WEBP · up to 10 MB</small>
               </label>
               {error && <p className="error">{error}</p>}
+              <input
+                id="camera-capture"
+                type="file"
+                accept="image/*"
+                capture="environment"
+                hidden
+                onChange={(event) => {
+                  choose(event.target.files[0]);
+                  event.target.value = "";
+                }}
+              />
               <button
                 className="outline"
-                onClick={() => document.querySelector("input").click()}
+                onClick={() => document.getElementById("camera-capture").click()}
               >
                 ◎ Use camera
               </button>
