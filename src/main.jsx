@@ -55,7 +55,13 @@ async function croppedSymbolPng(svg) {
 function VectorEditor({ svg, onChange }) {
   const [zoom, setZoom] = useState(1);
   const [drawing, setDrawing] = useState(false);
-  const [strokes, setStrokes] = useState([]);
+  const geometry = React.useMemo(() => {
+    const root = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
+    return {
+      viewBox: root.getAttribute("viewBox") || undefined,
+      preserveAspectRatio: root.getAttribute("preserveAspectRatio") || undefined,
+    };
+  }, [svg]);
   const [current, setCurrent] = useState([]);
   const [original] = useState(svg);
 
@@ -82,22 +88,12 @@ function VectorEditor({ svg, onChange }) {
       setDrawing(false);
       return;
     }
-    const next = [...strokes, current];
-    const added = next
-      .map(
-        (points) =>
-          '<path d="M ' +
-          points.join(" L ") +
-          '" fill="none" stroke="black" stroke-width="7" stroke-linecap="round"/>'
-      )
-      .join("");
-    setStrokes(next);
+    const added = `<path d="M ${current.join(" L ")}" fill="none" stroke="black" stroke-width="7" stroke-linecap="round"/>`;
     setCurrent([]);
     setDrawing(false);
-    onChange(original.replace("</svg>", added + "</svg>"));
+    onChange(svg.replace(/<\/svg>\s*$/, added + "</svg>"));
   };
   const reset = () => {
-    setStrokes([]);
     setCurrent([]);
     setDrawing(false);
     setZoom(1);
@@ -125,22 +121,12 @@ function VectorEditor({ svg, onChange }) {
           dangerouslySetInnerHTML={{ __html: svg }}
         />
         <svg
-          viewBox="0 0 900 900"
+          {...geometry}
           onPointerDown={begin}
           onPointerMove={move}
           onPointerUp={finish}
           onPointerCancel={finish}
         >
-          {strokes.map((points, i) => (
-            <path
-              key={i}
-              d={`M ${points.join(" L ")}`}
-              fill="none"
-              stroke="#c36a43"
-              strokeWidth="7"
-              strokeLinecap="round"
-            />
-          ))}
           {current.length > 1 && (
             <path
               d={`M ${current.join(" L ")}`}
