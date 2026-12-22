@@ -54,6 +54,7 @@ async function croppedSymbolPng(svg) {
 
 function VectorEditor({ svg, onChange }) {
   const [zoom, setZoom] = useState(1);
+  const [tool, setTool] = useState("draw");
   const [drawing, setDrawing] = useState(false);
   const geometry = React.useMemo(() => {
     const root = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
@@ -88,10 +89,30 @@ function VectorEditor({ svg, onChange }) {
       setDrawing(false);
       return;
     }
-    const added = `<path d="M ${current.join(" L ")}" fill="none" stroke="black" stroke-width="7" stroke-linecap="round"/>`;
+    const points = current.length === 1 ? [current[0], current[0]] : current;
+    const added = `<path d="M ${points.join(" L ")}" fill="none" stroke="black" stroke-width="${tool === "erase" ? 16 : 7}" stroke-linecap="round" stroke-linejoin="round"/>`;
     setCurrent([]);
     setDrawing(false);
-    onChange(svg.replace(/<\/svg>\s*$/, added + "</svg>"));
+    if (tool === "draw") {
+      onChange(svg.replace(/<\/svg>\s*$/, added + "</svg>"));
+      return;
+    }
+    const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+    const root = doc.documentElement;
+    if (root.localName !== "svg") return;
+    let mask = root.querySelector("mask[data-eraser]");
+    const layer = root.lastElementChild;
+    if (!mask || layer?.getAttribute("mask") !== `url(#${mask.id})`) {
+      const id = "erase-" + crypto.randomUUID();
+      const group = doc.createElementNS(root.namespaceURI, "g");
+      group.setAttribute("mask", `url(#${id})`);
+      for (const child of [...root.children]) group.append(child);
+      root.append(group);
+      root.insertAdjacentHTML("afterbegin", `<defs><mask id="${id}" data-eraser="" maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%"><rect width="100%" height="100%" fill="white"/></mask></defs>`);
+      mask = doc.getElementById(id);
+    }
+    mask.insertAdjacentHTML("beforeend", added);
+    onChange(new XMLSerializer().serializeToString(root));
   };
   const reset = () => {
     setCurrent([]);
@@ -105,6 +126,8 @@ function VectorEditor({ svg, onChange }) {
       <div className="vector-toolbar">
         <span>DRAW TO CORRECT</span>
         <div className="editor-tools">
+          <button aria-pressed={tool === "draw"} onClick={() => setTool("draw")}>Draw</button>
+          <button aria-pressed={tool === "erase"} onClick={() => setTool("erase")}>Eraser</button>
           <button onClick={() => setZoom((z) => Math.max(0.5, z - 0.1))}>
             −
           </button>
@@ -125,22 +148,22 @@ function VectorEditor({ svg, onChange }) {
           onPointerDown={begin}
           onPointerMove={move}
           onPointerUp={finish}
-          onPointerCancel={finish}
+          onPointerCancel={() => { setDrawing(false); setCurrent([]); }}
         >
           {current.length > 1 && (
             <path
               d={`M ${current.join(" L ")}`}
               fill="none"
               stroke="#c36a43"
-              strokeWidth="7"
+              opacity={tool === "erase" ? 0.45 : 1}
+              strokeWidth={tool === "erase" ? 16 : 7}
               strokeLinecap="round"
             />
           )}
         </svg>
       </div>
       <p className="editor-hint">
-        Draw over the symbol to add or reinforce strokes. Reset removes your
-        corrections.
+        {tool === "erase" ? "Tap or drag over ink to erase it." : "Draw over the symbol to add or reinforce strokes."} Reset restores the original tracing.
       </p>
       <details>
         <summary>Advanced: edit SVG source</summary>
