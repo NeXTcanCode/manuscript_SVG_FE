@@ -94,19 +94,26 @@ function VectorEditor({ svg, onChange }) {
     setCurrent([]);
     setDrawing(false);
     if (tool === "draw") {
-      onChange(svg.replace(/<\/svg>\s*$/, added + "</svg>"));
+      onChange(svg.replace(/<\/svg>\s*$/, added.replace("<path ", '<path data-correction="" ') + "</svg>"));
       return;
     }
     const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
     const root = doc.documentElement;
     if (root.localName !== "svg") return;
+    // Older editor versions emitted top-level pen paths with this exact style.
+    const corrections = [...root.children].filter(child =>
+      child.hasAttribute("data-correction") ||
+      child.matches('path[fill="none"][stroke="black"][stroke-width="7"][stroke-linecap="round"]')
+    );
+    if (!corrections.length) return;
     let mask = root.querySelector("mask[data-eraser]");
     const layer = root.lastElementChild;
-    if (!mask || layer?.getAttribute("mask") !== `url(#${mask.id})`) {
+    if (!mask || !layer?.hasAttribute("data-correction") || layer.getAttribute("mask") !== `url(#${mask.id})`) {
       const id = "erase-" + crypto.randomUUID();
       const group = doc.createElementNS(root.namespaceURI, "g");
       group.setAttribute("mask", `url(#${id})`);
-      for (const child of [...root.children]) group.append(child);
+      group.setAttribute("data-correction", "");
+      for (const child of corrections) group.append(child);
       root.append(group);
       root.insertAdjacentHTML("afterbegin", `<defs><mask id="${id}" data-eraser="" maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%"><rect width="100%" height="100%" fill="white"/></mask></defs>`);
       mask = doc.getElementById(id);
@@ -163,7 +170,7 @@ function VectorEditor({ svg, onChange }) {
         </svg>
       </div>
       <p className="editor-hint">
-        {tool === "erase" ? "Tap or drag over ink to erase it." : "Draw over the symbol to add or reinforce strokes."} Reset restores the original tracing.
+        {tool === "erase" ? "Tap or drag to erase your drawn corrections." : "Draw over the symbol to add or reinforce strokes."} Reset restores the original tracing.
       </p>
       <details>
         <summary>Advanced: edit SVG source</summary>
